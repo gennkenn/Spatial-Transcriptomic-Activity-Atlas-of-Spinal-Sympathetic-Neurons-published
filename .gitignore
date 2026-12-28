@@ -1,0 +1,10 @@
+results/
+rctd_in/
+rctd_out/
+external/
+export/
+*.rds
+__pycache__/
+.Rhistory
+.RData
+.DS_Store

@@ -1,0 +1,319 @@
+---
+title: "Cell-level statistics for Fig 2E, Fig 2H and Fig S2E"
+author: "Haruaki Sato"
+output: html_document
+---
+
+Tests that use the animal as the unit (Fig 1K-M, Fig 2F, Fig S2A, S2C, S2F) are in `03_additional_analyses/`.
+
+```{r}
+library(Seurat)
+merged.obj_SPN_woQIHLPS_afterQC3 <- readRDS("merged.obj_SPN_woQIHLPS_afterQC3.rds")
+DefaultAssay(merged.obj_SPN_woQIHLPS_afterQC3) <- "SCT"
+Idents(merged.obj_SPN_woQIHLPS_afterQC3) <- "SPN_subtype"
+```
+
+```{r}
+# Fig 2E: Wilcoxon rank-sum test per cluster, Holm correction for two comparisons
+library(Seurat)
+library(dplyr)
+library(purrr)
+library(openxlsx)
+
+obj <- merged.obj_SPN_woQIHLPS_afterQC3
+
+# cluster情報をmetadataへ追加
+meta_df <- obj@meta.data
+meta_df$Cluster <- as.character(Idents(obj))
+
+# Fos発現量を取得
+meta_df$Fos <- FetchData(obj, vars = "Fos")[, 1]
+
+# IEG_score列名を確認してください
+# 例: "IEG_score" という列がmetadataにある場合
+score_col <- "IEG_score1"
+
+# 条件順を指定
+meta_df$Condition <- factor(
+  meta_df$Condition,
+  levels = c("Ctrl", "Cold", "2DG")
+)
+
+# 1クラスター内でWilcoxon + Holm補正を行う関数
+run_cluster_tests <- function(df, value_col) {
+  
+  comparisons <- list(
+    c("Ctrl", "Cold"),
+    c("Ctrl", "2DG")
+  )
+  
+  res <- map_dfr(comparisons, function(comp) {
+    
+    df_sub <- df %>%
+      filter(Condition %in% comp) %>%
+      filter(!is.na(.data[[value_col]]))
+    
+    n_ctrl <- sum(df_sub$Condition == "Ctrl")
+    n_treat <- sum(df_sub$Condition == comp[2])
+    
+    if (n_ctrl == 0 | n_treat == 0) {
+      pval <- NA_real_
+    } else {
+      pval <- wilcox.test(
+        df_sub[[value_col]] ~ df_sub$Condition,
+        exact = FALSE
+      )$p.value
+    }
+    
+    tibble(
+      comparison = paste(comp[2], "vs Ctrl"),
+      variable = value_col,
+      n_ctrl = n_ctrl,
+      n_treat = n_treat,
+      mean_ctrl = mean(df_sub[[value_col]][df_sub$Condition == "Ctrl"], na.rm = TRUE),
+      mean_treat = mean(df_sub[[value_col]][df_sub$Condition == comp[2]], na.rm = TRUE),
+      median_ctrl = median(df_sub[[value_col]][df_sub$Condition == "Ctrl"], na.rm = TRUE),
+      median_treat = median(df_sub[[value_col]][df_sub$Condition == comp[2]], na.rm = TRUE),
+      p_value = pval
+    )
+  })
+  
+  res %>%
+    mutate(
+      p_adj_holm = p.adjust(p_value, method = "holm")
+    )
+}
+
+# 全クラスター × Fos
+fos_res <- meta_df %>%
+  group_by(Cluster) %>%
+  group_modify(~ run_cluster_tests(.x, "Fos")) %>%
+  ungroup()
+
+# 全クラスター × IEG_score
+ieg_res <- meta_df %>%
+  group_by(Cluster) %>%
+  group_modify(~ run_cluster_tests(.x, score_col)) %>%
+  ungroup()
+
+# 結合
+all_res <- bind_rows(fos_res, ieg_res) %>%
+  arrange(variable, as.numeric(Cluster), comparison)
+
+# xlsx出力
+write.xlsx(
+  all_res,
+  file = "Fos_IEGscore_Wilcoxon_Holm_by_cluster.xlsx",
+  rowNames = FALSE
+)
+```
+
+
+```{r}
+# Fig S2E: Wilcoxon rank-sum test per cluster and sex, Holm correction for four comparisons
+
+library(Seurat)
+library(dplyr)
+library(purrr)
+library(openxlsx)
+
+obj <- merged.obj_SPN_woQIHLPS_afterQC3
+
+# ===============================
+# 1. metadata作成
+# ===============================
+
+meta_df <- obj@meta.data
+
+# active.identをCluster列として追加
+meta_df$Cluster <- as.character(Idents(obj))
+
+# SPN_subtype列を使う場合はこちらでもOK
+# meta_df$Cluster <- as.character(meta_df$SPN_subtype)
+
+# Fos発現量を取得
+meta_df$Fos <- FetchData(obj, vars = "Fos")[, 1]
+
+# IEG_score列名
+score_col <- "IEG_score1"
+
+# cluster 6,7,8に絞る
+meta_df_sub <- meta_df %>%
+  filter(Cluster %in% c("6", "7", "8")) %>%
+  filter(ConditionSex %in% c(
+    "CtrlM", "ColdM", "2DGM",
+    "CtrlF", "ColdF", "2DGF"
+  ))
+
+# ===============================
+# 2. 検定関数
+# ===============================
+
+run_cluster_sex_tests <- function(df, value_col) {
+  
+  comparisons <- list(
+    c("CtrlM", "ColdM"),
+    c("CtrlM", "2DGM"),
+    c("CtrlF", "ColdF"),
+    c("CtrlF", "2DGF")
+  )
+  
+  res <- map_dfr(comparisons, function(comp) {
+    
+    ctrl_group <- comp[1]
+    treat_group <- comp[2]
+    
+    df_sub <- df %>%
+      filter(ConditionSex %in% comp) %>%
+      filter(!is.na(.data[[value_col]]))
+    
+    n_ctrl <- sum(df_sub$ConditionSex == ctrl_group)
+    n_treat <- sum(df_sub$ConditionSex == treat_group)
+    
+    if (n_ctrl == 0 | n_treat == 0) {
+      pval <- NA_real_
+    } else {
+      pval <- wilcox.test(
+        df_sub[[value_col]] ~ df_sub$ConditionSex,
+        exact = FALSE
+      )$p.value
+    }
+    
+    tibble(
+      comparison = paste(treat_group, "vs", ctrl_group),
+      variable = value_col,
+      control_group = ctrl_group,
+      treatment_group = treat_group,
+      n_control = n_ctrl,
+      n_treatment = n_treat,
+      mean_control = mean(
+        df_sub[[value_col]][df_sub$ConditionSex == ctrl_group],
+        na.rm = TRUE
+      ),
+      mean_treatment = mean(
+        df_sub[[value_col]][df_sub$ConditionSex == treat_group],
+        na.rm = TRUE
+      ),
+      median_control = median(
+        df_sub[[value_col]][df_sub$ConditionSex == ctrl_group],
+        na.rm = TRUE
+      ),
+      median_treatment = median(
+        df_sub[[value_col]][df_sub$ConditionSex == treat_group],
+        na.rm = TRUE
+      ),
+      p_value = pval
+    )
+  })
+  
+  res %>%
+    mutate(
+      p_adj_holm = p.adjust(p_value, method = "holm")
+    )
+}
+
+# ===============================
+# 3. clusterごとに検定
+# ===============================
+
+fos_res <- meta_df_sub %>%
+  group_by(Cluster) %>%
+  group_modify(~ run_cluster_sex_tests(.x, "Fos")) %>%
+  ungroup()
+
+ieg_res <- meta_df_sub %>%
+  group_by(Cluster) %>%
+  group_modify(~ run_cluster_sex_tests(.x, score_col)) %>%
+  ungroup()
+
+# ===============================
+# 4. 結果を統合
+# ===============================
+
+all_res <- bind_rows(fos_res, ieg_res) %>%
+  mutate(
+    Cluster = factor(Cluster, levels = c("6", "7", "8")),
+    comparison = factor(
+      comparison,
+      levels = c(
+        "ColdM vs CtrlM",
+        "2DGM vs CtrlM",
+        "ColdF vs CtrlF",
+        "2DGF vs CtrlF"
+      )
+    )
+  ) %>%
+  arrange(Cluster, variable, comparison)
+
+# ===============================
+# 5. xlsx出力
+# ===============================
+
+write.xlsx(
+  all_res,
+  file = "Fos_IEGscore_Wilcoxon_Holm_cluster6_7_8_by_ConditionSex.xlsx",
+  rowNames = FALSE
+)
+```
+
+
+```{r}
+# Fig 2H (df and segment_levels come from the Fig 2H block of 08_figures_Fig1_Fig2_FigS1_FigS2.R)
+# Fisher exact検定
+library(dplyr)
+library(tidyr)
+library(purrr)
+
+# Fisher exact test用の集計
+fisher_df <- df %>%
+  filter(
+    SPN_subtype == 6,
+    Condition %in% c("Cold", "2DG"),
+    segments %in% segment_levels,
+    !is.na(segments)
+  ) %>%
+  mutate(
+    Fos_status = ifelse(Fos_positive, "Fos_positive", "Fos_negative")
+  ) %>%
+  count(
+    segments,
+    Condition,
+    Fos_status,
+    name = "n"
+  ) %>%
+  complete(
+    segments,
+    Condition = c("Cold", "2DG"),
+    Fos_status = c("Fos_positive", "Fos_negative"),
+    fill = list(n = 0)
+  )
+
+# segmentごとにFisher exact test
+fisher_res <- fisher_df %>%
+  group_by(segments) %>%
+  group_modify(~ {
+    
+    tab <- xtabs(
+      n ~ Condition + Fos_status,
+      data = .x
+    )
+    
+    test <- fisher.test(tab)
+    
+    tibble(
+      Cold_Fos_positive = tab["Cold", "Fos_positive"],
+      Cold_Fos_negative = tab["Cold", "Fos_negative"],
+      DG_Fos_positive = tab["2DG", "Fos_positive"],
+      DG_Fos_negative = tab["2DG", "Fos_negative"],
+      odds_ratio = unname(test$estimate),
+      p_value = test$p.value
+    )
+  }) %>%
+  ungroup() %>%
+  mutate(
+    p_adj_Holm = p.adjust(p_value, method = "holm")
+  )
+
+fisher_res
+
+```

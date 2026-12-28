@@ -1,0 +1,6 @@
+anndata
+matplotlib>=3.7
+numpy
+pandas>=2.0
+pydeseq2==0.5.4
+scipy
